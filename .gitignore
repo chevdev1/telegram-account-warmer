@@ -6,7 +6,6 @@ codes/
 
 # Логи
 *.log
-*.txt
 warming_log.txt
 spambot_log.txt
 proxy_manager_log.txt

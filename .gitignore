@@ -1,0 +1,55 @@
+# Приватные данные
+sessions/
+codes/
+*.session
+*.session-journal
+
+# Логи
+*.log
+*.txt
+warming_log.txt
+spambot_log.txt
+proxy_manager_log.txt
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Виртуальная среда
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Конфигурация прокси (может содержать приватные данные)
+proxies/proxy_config.json
+proxies/proxy_status.json
+proxies/proxy_list.txt

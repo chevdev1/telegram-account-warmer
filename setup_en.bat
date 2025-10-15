@@ -36,13 +36,16 @@ if errorlevel 1 (
             pause
             exit /b 1
         )
-        echo Python installed! Restart setup...
-        echo Close this window and run setup.bat again
-        pause
-        exit /b 0
+        echo Python installed! Restarting setup automatically...
+        echo.
+        REM Refresh environment variables
+        set PATH=%PATH%;C:\Users\%USERNAME%\AppData\Local\Programs\Python\Python312\Scripts\;C:\Users\%USERNAME%\AppData\Local\Programs\Python\Python312\
+        REM Continue with installation
+        goto :continue_setup
     )
 )
 
+:continue_setup
 echo Python found:
 python --version
 

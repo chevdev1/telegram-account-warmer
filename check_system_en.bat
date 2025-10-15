@@ -36,7 +36,11 @@ if exist ".venv\Scripts\python.exe" (
     python -c "import tkinter; print('[OK] tkinter working')"
 ) else (
     echo [X] Virtual environment not found
-    echo Run setup_en.bat to install
+    echo.
+    echo SOLUTIONS:
+    echo 1. Run setup_en.bat again
+    echo 2. Run fix_venv.bat to create environment
+    echo 3. Manual: python -m venv .venv
     goto :error
 )
 

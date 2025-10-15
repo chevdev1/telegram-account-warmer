@@ -4,93 +4,97 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows-green)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
-Автоматизированная система для прогрева Telegram аккаунтов с графическим интерфейсом.
+Automated Telegram account warming system with graphical interface.
 
-## 🚀 Особенности
+**🌐 Languages:** [English](#english) | [Русский](#russian)
 
+---
+
+## 🚀 Quick Start (English) {#english}
+
+### 📥 Installation
+1. Download: [GitHub Repository](https://github.com/chevdev1/telegram-account-warmer) → Download ZIP
+2. Extract to any folder
+3. Run: **`setup_en.bat`** (installs Python if missing)
+4. Launch: **`run_gui_en.bat`**
+
+### 📋 Requirements
+- Windows 10/11
+- Python 3.8+ (installs automatically)
+- Internet connection
+
+### 🎯 Features
+- 🖥️ **Modern GUI** - convenient dual-tab interface
+- 🔥 **Account warming** - automated messaging between accounts
+- 📱 **Code monitoring** - automatic login code detection
+- 🌐 **Proxy support** - works through SOCKS5 proxies
+- 🤖 **SpamBot check** - account status verification
+- 📞 **Contact addition** - automatic account introduction
+
+**📖 Full guide:** [INSTALLATION_EN.md](INSTALLATION_EN.md)
+
+---
+
+## 🚀 Быстрый старт (Русский) {#russian}
+
+### 📥 Установка
+1. Скачайте: [GitHub Repository](https://github.com/chevdev1/telegram-account-warmer) → Download ZIP
+2. Распакуйте в любую папку
+3. Запустите: **`setup.bat`** (установит Python если его нет)
+4. Запускайте: **`run_gui.bat`**
+
+### 📋 Требования
+- Windows 10/11
+- Python 3.8+ (устанавливается автоматически)
+- Интернет соединение
+
+### 🎯 Возможности
 - 🖥️ **Современный GUI** - удобный двухвкладочный интерфейс
-- 🔥 **Прогрев аккаунтов** - автоматическая переписка между аккаунтами  
+- 🔥 **Прогрев аккаунтов** - автоматическая переписка между аккаунтами
 - 📱 **Мониторинг кодов** - автоматический перехват кодов входа
 - 🌐 **Поддержка прокси** - работа через SOCKS5 прокси
 - 🤖 **SpamBot проверка** - проверка статуса аккаунтов
 - 📞 **Добавление контактов** - автоматическое знакомство
 
-## 📥 Установка
-
-### Автоматическая (рекомендуется)
-```bash
-git clone https://github.com/YOUR_USERNAME/telegram-account-warmer.git
-cd telegram-account-warmer
-setup.bat
-```
-
-### Ручная
-1. Установите [Python 3.8+](https://python.org/downloads/)
-2. Скачайте проект
-3. Запустите `setup.bat`
-
-## 🎮 Использование
-
-### Графический интерфейс
-```bash
-run_gui.bat
-```
-
-### Консольный режим  
-```bash
-run_warmer.bat
-```
-
-### Проверка системы
-```bash
-check_system.bat
-```
-
-## 📁 Структура проекта
-
-```
-telegram-account-warmer/
-├── 🚀 Запуск
-│   ├── setup.bat              # Установка
-│   ├── run_gui.bat            # GUI режим
-│   └── run_warmer.bat         # Консоль
-├── 📚 Документация
-│   ├── УСТАНОВКА.md           # Подробная инструкция
-│   └── ПЕРВЫЙ_ЗАПУСК.md       # Гайд первого запуска
-└── 📁 Данные
-    ├── sessions/              # Сессии аккаунтов
-    ├── codes/                 # Коды входа  
-    └── proxies/               # Прокси серверы
-```
-
-## ⚙️ Требования
-
-- **OS:** Windows 10/11
-- **Python:** 3.8+
-- **RAM:** 512MB+
-- **Интернет:** Для загрузки зависимостей
-
-## 📖 Документация
-
-- [📋 Установка](УСТАНОВКА.md) - Подробная инструкция
-- [🚀 Первый запуск](ПЕРВЫЙ_ЗАПУСК.md) - Настройка перед использованием
-- [📁 Структура](СТРУКТУРА.md) - Описание файлов проекта
-
-## 🛡️ Безопасность
-
-- Работа только с официальными API
-- Поддержка прокси для анонимности
-- Локальное хранение данных
-- Открытый исходный код
-
-## 📄 Лицензия
-
-Проект распространяется под лицензией [MIT](LICENSE).
-
-## ⚠️ Дисклеймер
-
-Используйте в соответствии с правилами Telegram. Разработчики не несут ответственности за нарушение ToS.
+**📖 Полное руководство:** [УСТАНОВКА.md](УСТАНОВКА.md)
 
 ---
 
-**⭐ Если проект был полезен, поставьте звезду!**
+## 📁 File Structure
+
+```
+telegram-account-warmer/
+├── 🚀 Launch (English)
+│   ├── setup_en.bat           # Installation
+│   ├── run_gui_en.bat         # GUI mode
+│   ├── run_warmer_en.bat      # Console mode
+│   └── check_system_en.bat    # System check
+├── 🚀 Запуск (Русский)
+│   ├── setup.bat              # Установка
+│   ├── run_gui.bat            # GUI режим
+│   ├── run_warmer.bat         # Консольный режим
+│   └── check_system.bat       # Проверка системы
+└── 📁 Data
+    ├── sessions/              # Account sessions
+    ├── codes/                 # Login codes
+    └── proxies/               # Proxy servers
+```
+
+## 🛡️ Security
+
+- Works only with official APIs
+- Proxy support for anonymity
+- Local data storage
+- Open source code
+
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE).
+
+## ⚠️ Disclaimer
+
+Use in accordance with Telegram rules. Developers are not responsible for ToS violations.
+
+---
+
+**⭐ If this project helped you, please give it a star!**

@@ -130,9 +130,48 @@ class TelegramWarmerGUI:
         sessions_inner = tk.Frame(sessions_frame)
         sessions_inner.pack(fill="both", expand=True, padx=5, pady=5)
         
-        # Список сессий с чекбоксами и статусами
-        self.sessions_frame = tk.Frame(sessions_inner)
-        self.sessions_frame.pack(side="left", fill="both", expand=True)
+        # Контейнер для списка сессий с прокруткой
+        sessions_container = tk.Frame(sessions_inner)
+        sessions_container.pack(side="left", fill="both", expand=True)
+        
+        # Canvas и Scrollbar для прокрутки
+        self.sessions_canvas = tk.Canvas(sessions_container, height=150)  # Ограничиваем высоту
+        sessions_scrollbar = ttk.Scrollbar(sessions_container, orient="vertical", command=self.sessions_canvas.yview)
+        self.sessions_scrollable_frame = tk.Frame(self.sessions_canvas)
+        
+        # Настраиваем прокрутку
+        self.sessions_scrollable_frame.bind(
+            "<Configure>",
+            lambda e: self.sessions_canvas.configure(scrollregion=self.sessions_canvas.bbox("all"))
+        )
+        
+        self.sessions_canvas.create_window((0, 0), window=self.sessions_scrollable_frame, anchor="nw")
+        self.sessions_canvas.configure(yscrollcommand=sessions_scrollbar.set)
+        
+        # Упаковываем canvas и scrollbar
+        self.sessions_canvas.pack(side="left", fill="both", expand=True)
+        sessions_scrollbar.pack(side="right", fill="y")
+        
+        # Теперь self.sessions_frame будет указывать на прокручиваемый фрейм
+        self.sessions_frame = self.sessions_scrollable_frame
+        
+        # Создаем контейнер для двух столбцов
+        self.sessions_columns_frame = tk.Frame(self.sessions_frame)
+        self.sessions_columns_frame.pack(fill="both", expand=True)
+        
+        # Левый столбец
+        self.sessions_left_column = tk.Frame(self.sessions_columns_frame)
+        self.sessions_left_column.pack(side="left", fill="both", expand=True, padx=(0, 5))
+        
+        # Правый столбец  
+        self.sessions_right_column = tk.Frame(self.sessions_columns_frame)
+        self.sessions_right_column.pack(side="left", fill="both", expand=True, padx=(5, 0))
+        
+        # Добавляем прокрутку колесом мыши
+        def _on_mousewheel(event):
+            self.sessions_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        
+        self.sessions_canvas.bind("<MouseWheel>", _on_mousewheel)
         
         # Кнопки управления сессиями (расширенные)
         sessions_buttons = tk.Frame(sessions_inner)
@@ -337,6 +376,103 @@ class TelegramWarmerGUI:
         self.session_statuses = {}  # Словарь для хранения статусов сессий
         self.proxy_info = {}  # Информация о прокси
         
+        # Загружаем статусы сессий из JSON файлов
+        self.load_session_statuses()
+        
+    def load_session_statuses(self):
+        """Загрузка статусов сессий из JSON файлов"""
+        try:
+            import json
+            import sqlite3
+            sessions_dir = "sessions"
+            
+            if not os.path.exists(sessions_dir):
+                self.log("⚠️ Папка sessions не найдена", "WARNING")
+                return
+                
+            # Сканируем все JSON файлы сессий
+            json_files = [f for f in os.listdir(sessions_dir) if f.endswith('.json')]
+            loaded_count = 0
+            
+            for json_file in json_files:
+                session_id = json_file.replace('.json', '')
+                json_path = os.path.join(sessions_dir, json_file)
+                session_file = os.path.join(sessions_dir, f"{session_id}.session")
+                
+                try:
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        session_data = json.load(f)
+                    
+                    # Сначала ищем статус в JSON файле
+                    status = session_data.get('account_status', 'unknown')
+                    
+                    # Если статуса нет в JSON, проверяем SQLite файл
+                    if status == 'unknown' and os.path.exists(session_file):
+                        try:
+                            conn = sqlite3.connect(session_file, timeout=2)
+                            conn.close()
+                            status = 'unknown'  # База доступна, но статус неизвестен
+                        except sqlite3.OperationalError as e:
+                            if "database is locked" in str(e).lower():
+                                status = 'error'
+                                self.log(f"🔒 {session_id}: database is locked", "ERROR")
+                            else:
+                                status = 'error'
+                        except Exception:
+                            status = 'error'
+                    
+                    # Проверяем валидность статуса
+                    if status not in ['clean', 'restricted', 'banned', 'error']:
+                        status = 'unknown'
+                        
+                    self.session_statuses[session_id] = status
+                    loaded_count += 1
+                    
+                except Exception as e:
+                    self.log(f"❌ Ошибка загрузки статуса для {session_id}: {e}", "ERROR")
+                    self.session_statuses[session_id] = 'error'
+            
+            self.log(f"📊 Загружено статусов: {loaded_count}/{len(json_files)}", "INFO")
+            
+            # Показываем статистику
+            status_counts = {}
+            for status in self.session_statuses.values():
+                status_counts[status] = status_counts.get(status, 0) + 1
+            
+            emoji_map = {'clean': '✅', 'restricted': '⚠️', 'banned': '❌', 'error': '💥', 'unknown': '❓'}
+            stats_text = " ".join([f"{emoji_map.get(status, '❓')}{count}" 
+                                  for status, count in status_counts.items()])
+            self.log(f"📊 Статистика: {stats_text}", "INFO")
+            
+        except Exception as e:
+            self.log(f"❌ Ошибка загрузки статусов сессий: {e}", "ERROR")
+    
+    def save_session_status(self, session_id, status):
+        """Сохранение статуса сессии в JSON файл"""
+        try:
+            import json
+            json_path = f"sessions/{session_id}.json"
+            
+            if not os.path.exists(json_path):
+                self.log(f"⚠️ JSON файл для {session_id} не найден", "WARNING")
+                return
+                
+            # Загружаем существующие данные
+            with open(json_path, 'r', encoding='utf-8') as f:
+                session_data = json.load(f)
+            
+            # Обновляем статус
+            session_data['account_status'] = status
+            
+            # Сохраняем обратно
+            with open(json_path, 'w', encoding='utf-8') as f:
+                json.dump(session_data, f, indent=2, ensure_ascii=False)
+            
+            self.log(f"💾 Статус {session_id} сохранен: {status}", "INFO")
+            
+        except Exception as e:
+            self.log(f"❌ Ошибка сохранения статуса для {session_id}: {e}", "ERROR")
+
     def check_proxy_status(self):
         """Проверка статуса прокси"""
         try:
@@ -364,27 +500,40 @@ class TelegramWarmerGUI:
         try:
             sessions = list_sessions()
             
+            # Отладочная информация
+            self.log(f"🔄 Обновление сессий. Статусов загружено: {len(self.session_statuses)}", "INFO")
+            if self.session_statuses:
+                for session_id, status in self.session_statuses.items():
+                    emoji_map = {'clean': '✅', 'restricted': '⚠️', 'banned': '❌', 'error': '💥', 'unknown': '❓'}
+                    emoji = emoji_map.get(status, '❓')
+                    self.log(f"   {emoji} {session_id}: {status}", "INFO")
+            
             # Очищаем старые чекбоксы
-            for widget in self.sessions_frame.winfo_children():
-                widget.destroy()
+            for widget in self.sessions_columns_frame.winfo_children():
+                for child in widget.winfo_children():
+                    child.destroy()
             
             self.session_vars.clear()
             
             if not sessions:
-                tk.Label(self.sessions_frame, 
+                tk.Label(self.sessions_left_column, 
                         text="❌ Сессии не найдены", 
                         fg="red").pack()
                 self.sessions_label.config(text="📱 Сессии: 0 найдено")
                 return
             
             # Создаем чекбоксы для каждой сессии с возможностью копирования и статусами
-            for session in sessions:
+            # Распределяем по двум столбцам
+            for i, session in enumerate(sessions):
                 var = tk.BooleanVar(value=True)  # По умолчанию выбраны все
                 self.session_vars[session] = var
                 
+                # Выбираем столбец (четные слева, нечетные справа)
+                parent_column = self.sessions_left_column if i % 2 == 0 else self.sessions_right_column
+                
                 # Фрейм для каждой сессии
-                session_frame = tk.Frame(self.sessions_frame)
-                session_frame.pack(anchor="w", padx=10, pady=1, fill="x")
+                session_frame = tk.Frame(parent_column)
+                session_frame.pack(anchor="w", padx=5, pady=1, fill="x")
                 
                 # Чекбокс
                 cb = tk.Checkbutton(session_frame, 
@@ -394,17 +543,24 @@ class TelegramWarmerGUI:
                 
                 # Кликабельный номер для копирования с индикатором статуса
                 status_color = self.get_session_color(session)
+                status_bg = self.get_session_bg_color(session)
+                status_text = self.get_status_text(session)
+                
+                # Отладочная информация для каждой сессии
+                session_status = self.session_statuses.get(session, "unknown")
+                self.log(f"🎨 {session}: статус={session_status}, цвет={status_color}, эмодзи={status_text}", "DEBUG")
+                
                 number_label = tk.Label(session_frame, 
                                        text=f"📱 {session}", 
                                        font=("Arial", 9),
                                        cursor="hand2",
                                        fg=status_color,
-                                       bg=self.get_session_bg_color(session))
+                                       bg=status_bg)
                 number_label.pack(side="left", padx=(5,0))
                 
                 # Статус индикатор
                 status_indicator = tk.Label(session_frame,
-                                          text=self.get_status_text(session),
+                                          text=status_text,
                                           font=("Arial", 8),
                                           fg=status_color)
                 status_indicator.pack(side="right", padx=(5,0))
@@ -429,36 +585,57 @@ class TelegramWarmerGUI:
             self.log(f"❌ Ошибка загрузки сессий: {e}", "ERROR")
             
     def remove_dead_sessions(self):
-        """Удаление заблокированных сессий"""
+        """Удаление заблокированных и неработающих сессий"""
         try:
-            banned_sessions = [session for session, status in self.session_statuses.items() 
-                             if status == "banned"]
+            # Ищем сессии с проблемными статусами
+            dead_sessions = [session for session, status in self.session_statuses.items() 
+                           if status in ["banned", "error"]]
             
-            if not banned_sessions:
-                messagebox.showinfo("Информация", "Заблокированных сессий не найдено!")
+            # Отладочная информация
+            self.log(f"🔍 Проверка статусов сессий:", "INFO")
+            for session, status in self.session_statuses.items():
+                self.log(f"   {session}: {status}", "INFO")
+            
+            if not dead_sessions:
+                messagebox.showinfo("Информация", 
+                    f"Мертвых сессий не найдено!\n\n"
+                    f"Всего сессий: {len(self.session_statuses)}\n"
+                    f"Статусы: {dict(self.session_statuses)}")
                 return
                 
             # Подтверждение удаления
-            message = f"Найдено {len(banned_sessions)} заблокированных сессий:\n\n"
-            message += "\n".join([f"❌ {session}" for session in banned_sessions[:5]])
-            if len(banned_sessions) > 5:
-                message += f"\n... и еще {len(banned_sessions) - 5}"
-            message += "\n\nУдалить их файлы сессий?"
+            message = f"Найдено {len(dead_sessions)} мертвых сессий:\n\n"
+            for session in dead_sessions[:5]:
+                status = self.session_statuses[session]
+                status_emoji = {"banned": "❌", "error": "💥"}.get(status, "❓")
+                message += f"{status_emoji} {session} ({status})\n"
+            if len(dead_sessions) > 5:
+                message += f"... и еще {len(dead_sessions) - 5}\n"
+            message += "\nУдалить их файлы сессий?"
             
             if messagebox.askyesno("Удаление мертвых сессий", message):
                 deleted_count = 0
-                for session in banned_sessions:
+                for session in dead_sessions:
                     # Удаляем файлы сессий
                     session_file = f"sessions/{session}.session"
                     json_file = f"sessions/{session}.json"
                     
                     try:
+                        files_deleted = []
                         if os.path.exists(session_file):
                             os.remove(session_file)
+                            files_deleted.append(".session")
                         if os.path.exists(json_file):
                             os.remove(json_file)
-                        deleted_count += 1
-                        self.log(f"🗑️ Удалена сессия: {session}", "WARNING")
+                            files_deleted.append(".json")
+                        
+                        if files_deleted:
+                            deleted_count += 1
+                            files_str = " + ".join(files_deleted)
+                            self.log(f"🗑️ Удалена сессия: {session} ({files_str})", "WARNING")
+                        else:
+                            self.log(f"⚠️ Файлы для {session} не найдены", "WARNING")
+                            
                     except Exception as e:
                         self.log(f"❌ Ошибка удаления {session}: {e}", "ERROR")
                 
@@ -469,14 +646,100 @@ class TelegramWarmerGUI:
             self.log(f"❌ Ошибка удаления мертвых сессий: {e}", "ERROR")
     
     def check_all_sessions(self):
-        """Быстрая проверка всех сессий через SpamBot"""
+        """Быстрая проверка всех сессий на наличие ошибок"""
         selected_sessions = list(self.session_vars.keys())
         if not selected_sessions:
             messagebox.showerror("Ошибка", "Нет сессий для проверки!")
             return
             
-        # Запускаем проверку только через SpamBot
-        self.start_operation("spambot")
+        self.log("🔍 Начинаю проверку статусов сессий...", "INFO")
+        
+        # Запускаем проверку в отдельном потоке
+        def check_sessions_thread():
+            try:
+                import sqlite3
+                import json
+                
+                total_sessions = len(selected_sessions)
+                checked_count = 0
+                
+                for session in selected_sessions:
+                    try:
+                        checked_count += 1
+                        self.log(f"🔍 [{checked_count}/{total_sessions}] Проверяю {session}...", "INFO")
+                        
+                        # Проверяем наличие файлов
+                        session_file = f"sessions/{session}.session"
+                        json_file = f"sessions/{session}.json"
+                        
+                        if not os.path.exists(session_file):
+                            self.update_session_status(session, "error")
+                            self.log(f"❌ {session}: файл .session не найден", "ERROR")
+                            continue
+                            
+                        if not os.path.exists(json_file):
+                            self.update_session_status(session, "error")
+                            self.log(f"❌ {session}: файл .json не найден", "ERROR")
+                            continue
+                        
+                        # Пытаемся открыть SQLite файл сессии
+                        try:
+                            conn = sqlite3.connect(session_file, timeout=5)
+                            cursor = conn.cursor()
+                            
+                            # Проверяем базовые таблицы
+                            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+                            tables = cursor.fetchall()
+                            
+                            if not tables:
+                                self.update_session_status(session, "error")
+                                self.log(f"💥 {session}: пустая база данных", "ERROR")
+                            else:
+                                # Проверяем есть ли данные авторизации
+                                try:
+                                    cursor.execute("SELECT value FROM sessions WHERE session_id = 'auth_key'")
+                                    auth_result = cursor.fetchone()
+                                    
+                                    if auth_result:
+                                        self.update_session_status(session, "clean")
+                                        self.log(f"✅ {session}: база данных в порядке", "SUCCESS")
+                                    else:
+                                        self.update_session_status(session, "error")
+                                        self.log(f"🔐 {session}: нет данных авторизации", "ERROR")
+                                        
+                                except sqlite3.Error:
+                                    # Пробуем другую структуру таблиц
+                                    self.update_session_status(session, "unknown")
+                                    self.log(f"❓ {session}: неизвестная структура БД", "WARNING")
+                            
+                            conn.close()
+                            
+                        except sqlite3.OperationalError as e:
+                            if "database is locked" in str(e).lower():
+                                self.update_session_status(session, "error")
+                                self.log(f"🔒 {session}: database is locked", "ERROR")
+                            else:
+                                self.update_session_status(session, "error")
+                                self.log(f"💥 {session}: ошибка SQLite: {e}", "ERROR")
+                        except Exception as e:
+                            self.update_session_status(session, "error")
+                            self.log(f"💥 {session}: ошибка доступа: {e}", "ERROR")
+                            
+                    except Exception as e:
+                        self.update_session_status(session, "error")
+                        self.log(f"💥 {session}: {str(e)}", "ERROR")
+                
+                # Обновляем интерфейс после проверки
+                self.root.after(0, self.refresh_sessions)
+                self.root.after(0, lambda: self.log("✅ Проверка сессий завершена!", "SUCCESS"))
+                
+            except Exception as e:
+                self.root.after(0, lambda: self.log(f"❌ Ошибка проверки сессий: {e}", "ERROR"))
+        
+        # Запускаем в потоке
+        import threading
+        thread = threading.Thread(target=check_sessions_thread, daemon=True)
+        thread.start()
     
     def select_all_sessions(self):
         """Выбрать все сессии"""
@@ -524,6 +787,9 @@ class TelegramWarmerGUI:
     def update_session_status(self, session, status):
         """Обновить статус сессии и перекрасить виджеты"""
         self.session_statuses[session] = status
+        
+        # Сохраняем статус в JSON файл
+        self.save_session_status(session, status)
         
         if session in self.session_widgets:
             widgets = self.session_widgets[session]
@@ -599,40 +865,28 @@ class TelegramWarmerGUI:
             for i, proxy in enumerate(proxies, 1):
                 self.async_log(f"🔄 Проверяю прокси {i}/{len(proxies)}: {proxy}", "PROCESS")
                 
-                # Простая проверка подключения
+                # Простая проверка подключения через socket
                 try:
-                    import requests
+                    import socket
                     import time
                     
                     # Парсим прокси
                     proxy_parts = proxy.split(':')
                     if len(proxy_parts) >= 2:
                         ip = proxy_parts[0]
-                        port = proxy_parts[1]
+                        port = int(proxy_parts[1])
                         
-                        # Формируем прокси URL с авторизацией если есть
-                        if len(proxy_parts) >= 4:
-                            # Формат: IP:PORT:USER:PASS
-                            user = proxy_parts[2]
-                            password = proxy_parts[3]
-                            proxy_url = f'socks5://{user}:{password}@{ip}:{port}'
-                        else:
-                            # Формат: IP:PORT
-                            proxy_url = f'socks5://{ip}:{port}'
-                        
-                        proxy_dict = {
-                            'http': proxy_url,
-                            'https': proxy_url
-                        }
-                        
+                        # Простая проверка доступности порта
                         start_time = time.time()
-                        response = requests.get('https://httpbin.org/ip', proxies=proxy_dict, timeout=5)  # Уменьшили timeout
-                        response_time = round((time.time() - start_time) * 1000)
+                        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                        sock.settimeout(3)  # 3 секунды timeout
                         
-                        if response.status_code == 200:
+                        result = sock.connect_ex((ip, port))
+                        response_time = round((time.time() - start_time) * 1000)
+                        sock.close()
+                        
+                        if result == 0:
                             working_count += 1
-                            response_data = response.json()
-                            proxy_ip = response_data.get('origin', 'Unknown')
                             
                             # Добавляем оценку скорости
                             speed_rating = ""
@@ -643,11 +897,11 @@ class TelegramWarmerGUI:
                             else:
                                 speed_rating = "🐌 Медленный"
                             
-                            self.async_log(f"✅ Прокси работает: {ip}:{port} ({response_time}ms) {speed_rating} - IP: {proxy_ip}", "SUCCESS")
+                            self.async_log(f"✅ Прокси доступен: {ip}:{port} ({response_time}ms) {speed_rating}", "SUCCESS")
                             self.message_queue.put(("PROXY_UPDATE", (proxy, "working", response_time)))
                         else:
                             failed_count += 1
-                            self.async_log(f"❌ Прокси не отвечает: {ip}:{port}", "ERROR")
+                            self.async_log(f"❌ Прокси недоступен: {ip}:{port}", "ERROR")
                             self.message_queue.put(("PROXY_UPDATE", (proxy, "failed", 0)))
                     else:
                         failed_count += 1
@@ -904,7 +1158,8 @@ class TelegramWarmerGUI:
             "SUCCESS": "#00ff00", 
             "WARNING": "#ffff00",
             "ERROR": "#ff0000",
-            "PROCESS": "#00bfff"
+            "PROCESS": "#00bfff",
+            "DEBUG": "#888888"
         }
         
         color = level_colors.get(level, "#00ff00")

@@ -20,9 +20,11 @@ def create_client_with_proxy(session_data, api_id, api_hash, proxy_config=None):
         # Настраиваем прокси для Telethon
         proxy = None
         
-        if proxy_config["type"] in ["socks4", "socks5"]:
+        # Определяем тип прокси (по умолчанию SOCKS5)
+        proxy_type_str = proxy_config.get("type", "socks5")
+        if proxy_type_str in ["socks4", "socks5"]:
             # Для SOCKS прокси используем PySocks
-            proxy_type = socks.SOCKS5 if proxy_config["type"] == "socks5" else socks.SOCKS4
+            proxy_type = socks.SOCKS5 if proxy_type_str == "socks5" else socks.SOCKS4
             
             proxy = {
                 'proxy_type': proxy_type,
@@ -38,7 +40,7 @@ def create_client_with_proxy(session_data, api_id, api_hash, proxy_config=None):
         
         # Создаем клиента с прокси
         if proxy:
-            print(f"🌐 Использую прокси: {proxy_config['type']}://{proxy_config['addr']}:{proxy_config['port']}")
+            print(f"🌐 Использую прокси: socks5://{proxy_config['addr']}:{proxy_config['port']}")
             
             # Дополнительная информация о прокси
             if proxy_config.get("country"):
@@ -94,7 +96,8 @@ def load_session(session_name):
                 # Проверяем наличие прокси
                 if data.get("proxy") and data["proxy"].get("addr"):
                     proxy_info = data["proxy"]
-                    print(f"🌐 Прокси: {proxy_info['type']}://{proxy_info['addr']}:{proxy_info['port']} ({proxy_info.get('country', 'Unknown')})")
+                    proxy_type = proxy_info.get('type', 'socks5')
+                    print(f"🌐 Прокси: {proxy_type}://{proxy_info['addr']}:{proxy_info['port']} ({proxy_info.get('country', 'Unknown')})")
                 else:
                     print("🔗 Прокси: не настроен")
                 

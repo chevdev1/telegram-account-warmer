@@ -19,53 +19,105 @@ class SpamBotChecker:
     def __init__(self):
         self.spam_bot_username = "SpamBot"
         self.check_results = {}
+        self.log_callback = None  # Для GUI логирования
     
     def log(self, account_name, message, level="INFO"):
         timestamp = datetime.now().strftime("%H:%M:%S")
         level_icons = {"INFO": "ℹ️", "SUCCESS": "✅", "WARNING": "⚠️", "ERROR": "❌", "PROCESS": "🔄"}
         icon = level_icons.get(level, "📝")
-        print(f"[{timestamp}] {icon} [SPAMBOT] [{account_name}] {message}")
+        log_message = f"[{timestamp}] {icon} [SPAMBOT] [{account_name}] {message}"
+        
+        print(log_message)
+        
+        # Если есть callback для GUI - используем его
+        if self.log_callback:
+            self.log_callback(log_message, level)
     
     async def check_account_status(self, client, phone):
-        """Проверяем статус аккаунта через @SpamBot"""
+        """Проверяем статус аккаунта через @SpamBot с улучшенной логикой"""
         try:
             self.log(phone, "Проверка через @SpamBot...", "PROCESS")
             
+            # Отправляем /start и ждем ответ
             await client.send_message(self.spam_bot_username, "/start")
-            await asyncio.sleep(3)
+            await asyncio.sleep(5)  # Увеличиваем время ожидания
             
-            messages = await client.get_messages(self.spam_bot_username, limit=3)
+            # Получаем последние сообщения
+            messages = await client.get_messages(self.spam_bot_username, limit=5)
             
-            for message in messages:
-                if message.text and any(keyword in message.text.lower() for keyword in 
-                    ["good news", "свободен", "ограничений", "no limits", "currently limited"]):
-                    result = self.parse_spambot_response(message.text)
-                    
-                    if result["status"] == "clean":
-                        self.log(phone, "✅ Аккаунт чистый", "SUCCESS")
-                    elif result["status"] == "restricted":
-                        self.log(phone, "⚠️ Есть ограничения", "WARNING")
-                    
-                    self.check_results[phone] = {
-                        "timestamp": datetime.now(),
-                        "status": result["status"]
-                    }
-                    return result
+            if not messages:
+                self.log(phone, "❌ Нет ответа от SpamBot", "ERROR")
+                return {"status": "error", "message": "Нет ответа от SpamBot"}
             
-            return {"status": "error", "message": "Нет ответа"}
+            # Анализируем последнее сообщение от бота
+            last_message = messages[0]
+            
+            if not last_message.text:
+                self.log(phone, "❌ Пустой ответ от SpamBot", "ERROR")
+                return {"status": "error", "message": "Пустой ответ"}
+            
+            # Логируем полный ответ для отладки
+            self.log(phone, f"📝 Ответ SpamBot: {last_message.text[:100]}...", "INFO")
+            
+            result = self.parse_spambot_response(last_message.text)
+            
+            if result["status"] == "clean":
+                self.log(phone, "✅ Аккаунт чистый", "SUCCESS")
+            elif result["status"] == "restricted":
+                self.log(phone, "⚠️ ВНИМАНИЕ: Аккаунт ограничен!", "WARNING")
+            elif result["status"] == "banned":
+                self.log(phone, "❌ АККАУНТ ЗАБЛОКИРОВАН!", "ERROR")
+            else:
+                self.log(phone, f"❓ Неопределенный статус: {result['message']}", "WARNING")
+            
+            self.check_results[phone] = {
+                "timestamp": datetime.now(),
+                "status": result["status"],
+                "full_response": last_message.text
+            }
+            return result
                 
         except Exception as e:
-            self.log(phone, f"❌ Ошибка: {e}", "ERROR")
+            self.log(phone, f"❌ Ошибка проверки: {e}", "ERROR")
             return {"status": "error", "message": str(e)}
     
     def parse_spambot_response(self, response_text):
+        """Улучшенный парсинг ответа SpamBot с более точными проверками"""
         response_lower = response_text.lower()
-        if any(word in response_lower for word in ["good news", "no limits", "свободен"]):
-            return {"status": "clean", "message": "Аккаунт чистый"}
-        elif any(word in response_lower for word in ["limited", "ограничения"]):
+        
+        # Проверяем на чистый аккаунт (более точные фразы)
+        clean_indicators = [
+            "good news", "no limits are currently imposed", "you're free to use",
+            "currently not limited", "свободен от ограничений", "нет ограничений", 
+            "не ограничен", "все в порядке", "можете использовать"
+        ]
+        
+        # Проверяем на ограничения (конкретные фразы)
+        restricted_indicators = [
+            "currently limited", "account is limited", "some restrictions", 
+            "наложены ограничения", "аккаунт ограничен", "есть ограничения",
+            "limited due to reports", "reports from other users"
+        ]
+        
+        # Проверяем на полный бан (критические фразы)
+        banned_indicators = [
+            "permanently banned", "has been banned", "suspended permanently",
+            "account was blocked", "blocked for violations", "violations of the",
+            "заблокирован навсегда", "permanently", "banned for violating",
+            "account suspended", "удален навсегда", "terms of service"
+        ]
+        
+        # Сначала проверяем самые критичные статусы
+        if any(indicator in response_lower for indicator in banned_indicators):
+            return {"status": "banned", "message": "Аккаунт заблокирован"}
+        elif any(indicator in response_lower for indicator in restricted_indicators):
             return {"status": "restricted", "message": "Есть ограничения"}
+        elif any(indicator in response_lower for indicator in clean_indicators):
+            return {"status": "clean", "message": "Аккаунт чистый"}
         else:
-            return {"status": "unknown", "message": "Неизвестный статус"}
+            # Если ничего не подошло - считаем подозрительным
+            return {"status": "unknown", "message": f"Неопределенный ответ: {response_text[:50]}"}
+    
     
     def print_results_summary(self):
         """Выводит сводку результатов проверки SpamBot"""
@@ -79,6 +131,7 @@ class SpamBotChecker:
         
         clean_count = 0
         restricted_count = 0
+        banned_count = 0
         
         for phone, result in self.check_results.items():
             timestamp = result['timestamp'].strftime("%H:%M:%S")
@@ -90,11 +143,14 @@ class SpamBotChecker:
             elif status == "restricted":
                 print(f"⚠️ {phone} - Есть ограничения ({timestamp})")
                 restricted_count += 1
+            elif status == "banned":
+                print(f"❌ {phone} - ЗАБЛОКИРОВАН ({timestamp})")
+                banned_count += 1
             else:
                 print(f"❓ {phone} - Неизвестный статус ({timestamp})")
         
         print("-" * 50)
-        print("📊 ИТОГО: ✅ {clean_count} чистых, ⚠️ {restricted_count} ограниченных")
+        print(f"📊 ИТОГО: ✅ {clean_count} чистых, ⚠️ {restricted_count} ограниченных, ❌ {banned_count} заблокированных")
         print("="*50)
 
 class CodeMonitor:
@@ -109,6 +165,20 @@ class CodeMonitor:
         ]
         self.last_message_ids = {}
         self.codes_found = 0
+        self.log_callback = None  # Для GUI логирования
+    
+    def log(self, phone, message, level="INFO"):
+        """Логирование для CodeMonitor с поддержкой GUI callback"""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        level_icons = {"INFO": "ℹ️", "SUCCESS": "✅", "WARNING": "⚠️", "ERROR": "❌", "PROCESS": "🔄", "CODE": "🔔"}
+        icon = level_icons.get(level, "📝")
+        log_message = f"[{timestamp}] {icon} [CODE] [{phone}] {message}"
+        
+        print(log_message)
+        
+        # Если есть callback для GUI - используем его
+        if self.log_callback:
+            self.log_callback(log_message, level)
     
     def extract_code_from_text(self, text):
         for pattern in self.code_patterns:
@@ -169,9 +239,10 @@ class CodeMonitor:
                                     elif hasattr(dialog.entity, 'username'):
                                         dialog_name = f"@{dialog.entity.username}"
                                     
-                                    print(f"\n🔔 [{timestamp}] [{phone}] НАЙДЕН КОД: {code}")
-                                    print(f"📝 Диалог: {dialog_name}")
-                                    print(f"📝 Текст: {message.text[:100]}...")
+                                    # Используем наш метод логирования
+                                    self.log(phone, f"НАЙДЕН КОД: {code}", "CODE")
+                                    self.log(phone, f"Диалог: {dialog_name}", "INFO")
+                                    self.log(phone, f"Текст: {message.text[:100]}...", "INFO")
                                     self.log_code(phone, code, f"Диалог: {dialog_name}\nТекст: {message.text}")
                 
             except Exception as e:
@@ -188,6 +259,7 @@ class AccountWarmerV5:
         self.is_running = False
         self.spambot_checker = SpamBotChecker()
         self.code_monitor = CodeMonitor()
+        self.log_callback = None  # Для GUI логирования
         self.command_queue = queue.Queue()
         self.codes_found = 0
         
@@ -195,7 +267,13 @@ class AccountWarmerV5:
         timestamp = datetime.now().strftime("%H:%M:%S")
         level_icons = {"INFO": "ℹ️", "SUCCESS": "✅", "WARNING": "⚠️", "ERROR": "❌", "PROCESS": "🔄"}
         icon = level_icons.get(level, "📝")
-        print(f"[{timestamp}] {icon} [{account_name}] {message}")
+        log_message = f"[{timestamp}] {icon} [{account_name}] {message}"
+        
+        print(log_message)
+        
+        # Если есть callback для GUI - используем его
+        if self.log_callback:
+            self.log_callback(log_message, level)
         
         with open("warming_log.txt", "a", encoding="utf-8") as f:
             f.write(f"[{timestamp}] [{level}] [{account_name}] {message}\n")
@@ -678,5 +756,67 @@ async def main():
         except ValueError:
             print("❌ Введите число от 1 до 5")
 
+def parse_args():
+    """Парсинг аргументов командной строки"""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description="Telegram Account Warmer V5")
+    parser.add_argument("--mode", "-m", 
+                       choices=["monitor", "warming", "spambot", "combined", "auto"],
+                       help="Режим запуска: monitor - только мониторинг кодов, warming - только прогрев, spambot - проверка SpamBot, combined - все вместе, auto - автоматический режим")
+    parser.add_argument("--sessions", "-s", nargs="+", 
+                       help="Список сессий для использования (например: session1 session2)")
+    parser.add_argument("--quiet", "-q", action="store_true",
+                       help="Тихий режим (без интерактивного меню)")
+    
+    return parser.parse_args()
+
+async def main_with_args():
+    """Главная функция с поддержкой аргументов командной строки"""
+    args = parse_args()
+    
+    if args.quiet and args.mode:
+        # Автоматический режим без интерактивного меню
+        print("🚀 Запуск в автоматическом режиме...")
+        
+        sessions = list_sessions()
+        if not sessions:
+            print("❌ Нет доступных сессий")
+            return
+            
+        selected_sessions = []
+        if args.sessions:
+            # Используем указанные сессии
+            for session_name in args.sessions:
+                if session_name in sessions:
+                    selected_sessions.append(session_name)
+                else:
+                    print(f"⚠️ Сессия {session_name} не найдена")
+        else:
+            # Используем все доступные сессии
+            selected_sessions = sessions
+            
+        if not selected_sessions:
+            print("❌ Нет валидных сессий для работы")
+            return
+            
+        print(f"📱 Выбрано сессий: {len(selected_sessions)}")
+        
+        warmer = AccountWarmerV5()
+        
+        if args.mode == "monitor":
+            await warmer.start_warming(selected_sessions, mode="monitoring_only")
+        elif args.mode == "warming":
+            await warmer.start_warming(selected_sessions, mode="warming_only")
+        elif args.mode == "spambot":
+            await warmer.start_warming(selected_sessions, mode="spambot_only")
+        elif args.mode == "combined":
+            await warmer.start_warming(selected_sessions, mode="combined")
+        elif args.mode == "auto":
+            await warmer.start_warming(selected_sessions, mode="combined")
+    else:
+        # Интерактивный режим
+        await main()
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main_with_args())

@@ -39,6 +39,16 @@ def create_client_with_proxy(session_data, api_id, api_hash, proxy_config=None):
         # Создаем клиента с прокси
         if proxy:
             print(f"🌐 Использую прокси: {proxy_config['type']}://{proxy_config['addr']}:{proxy_config['port']}")
+            
+            # Дополнительная информация о прокси
+            if proxy_config.get("country"):
+                print(f"🌍 Страна прокси: {proxy_config['country']}")
+            if proxy_config.get("username"):
+                print(f"🔐 Авторизация: да")
+            else:
+                print(f"🔓 Авторизация: нет")
+            
+            print(f"🔄 Подключаюсь через прокси...")
             client = TelegramClient(session_data, api_id, api_hash, proxy=proxy)
         else:
             print("⚠️ Прокси настроен некорректно, подключаюсь напрямую")

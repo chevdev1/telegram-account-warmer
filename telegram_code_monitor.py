@@ -117,8 +117,9 @@ class TelegramCodeMonitor:
         # Бесконечный цикл мониторинга
         while True:
             try:
-                # 📨 Получаем последние 10 сообщений из "Избранного" (диалог с самим собой)
-                messages = await client.get_messages('me', limit=10)
+                # 📨 Получаем последние сообщения только от Telegram (официальные коды)
+                # Фильтруем только прямые сообщения от Telegram сервисов
+                messages = await client.get_messages('me', limit=20)
                 
                 # Обрабатываем сообщения от новых к старым
                 for message in reversed(messages):
@@ -129,15 +130,22 @@ class TelegramCodeMonitor:
                         # Обновляем ID последнего обработанного сообщения
                         self.last_message_ids[account_name] = message.id
                         
-                        # Проверяем только текстовые сообщения
-                        if message.text:
+                        # ⚡ ФИЛЬТР: Только официальные источники кодов
+                        # Пропускаем сообщения из групп, каналов и пересланные
+                        if (message.text and 
+                            not message.forward and  # Не пересланное
+                            not message.grouped_id and  # Не из группы медиа
+                            (not hasattr(message, 'chat') or message.chat.id == message.sender_id)):  # Прямое сообщение
                             
-                            # 🔍 Ищем код в тексте
-                            code = self.extract_code_from_text(message.text)
-                            
-                            if code:
-                                # 🎉 НАЙДЕН КОД!
-                                self.codes_found += 1
+                            # Дополнительная проверка: код должен быть коротким сообщением
+                            if len(message.text) < 100:  # Официальные коды обычно короткие
+                                
+                                # 🔍 Ищем код в тексте
+                                code = self.extract_code_from_text(message.text)
+                                
+                                if code:
+                                    # 🎉 НАЙДЕН КОД!
+                                    self.codes_found += 1
                                 
                                 print(f"\n🔔 ===============================")
                                 print(f"🔔 [{account_name}] НАЙДЕН КОД!")

@@ -5,11 +5,13 @@ import asyncio
 import queue
 import sys
 import os
+import json
 from datetime import datetime
 
 # Импортируем наши модули
 from account_warmer_v5 import AccountWarmerV5
 from load import list_sessions
+from assign_proxies_auto import load_proxies
 
 class TelegramWarmerGUI:
     def __init__(self):
@@ -581,8 +583,71 @@ class TelegramWarmerGUI:
             self.sessions_label.config(text=f"📱 Сессии: {len(sessions)} найдено")
             self.log(f"✅ Загружено {len(sessions)} сессий")
             
+            # Автоматически назначаем прокси для всех сессий
+            self.auto_assign_proxies()
+            
         except Exception as e:
             self.log(f"❌ Ошибка загрузки сессий: {e}", "ERROR")
+            
+    def auto_assign_proxies(self):
+        """Автоматическое назначение прокси для всех сессий"""
+        try:
+            self.log("🔧 Автоназначение прокси...", "INFO")
+            
+            sessions = list_sessions()
+            proxies = load_proxies()
+            
+            if not proxies:
+                self.log("❌ Нет прокси для назначения!", "ERROR")
+                return
+            
+            if not sessions:
+                self.log("❌ Нет сессий!", "ERROR")
+                return
+            
+            self.log(f"📋 Найдено {len(sessions)} сессий и {len(proxies)} прокси", "INFO")
+            
+            assigned = 0
+            for i, session in enumerate(sessions):
+                json_path = f"sessions/{session}.json"
+                
+                # Создаем JSON файл если его нет
+                if not os.path.exists(json_path):
+                    self.log(f"📝 Создаем JSON файл для {session}", "INFO")
+                    default_data = {
+                        "phone": session,
+                        "api_id": "",
+                        "api_hash": "",
+                        "session_file": f"sessions/{session}.session"
+                    }
+                    with open(json_path, 'w', encoding='utf-8') as f:
+                        json.dump(default_data, f, indent=2, ensure_ascii=False)
+                
+                # Выбираем прокси циклично
+                proxy = proxies[i % len(proxies)]
+                
+                try:
+                    # Читаем JSON
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        data = json.load(f)
+                    
+                    # Добавляем прокси
+                    data['proxy'] = proxy
+                    
+                    # Сохраняем обратно
+                    with open(json_path, 'w', encoding='utf-8') as f:
+                        json.dump(data, f, indent=2, ensure_ascii=False)
+                    
+                    self.log(f"✅ {session} → {proxy['addr']}:{proxy['port']}", "SUCCESS")
+                    assigned += 1
+                    
+                except Exception as e:
+                    self.log(f"❌ Ошибка для {session}: {e}", "ERROR")
+            
+            self.log(f"🎉 Назначено прокси для {assigned}/{len(sessions)} сессий", "SUCCESS")
+            
+        except Exception as e:
+            self.log(f"❌ Ошибка автоназначения прокси: {e}", "ERROR")
             
     def remove_dead_sessions(self):
         """Удаление заблокированных и неработающих сессий"""
@@ -968,21 +1033,7 @@ class TelegramWarmerGUI:
     
     def assign_proxies_to_sessions(self):
         """Назначение прокси сессиям"""
-        try:
-            self.log("🔄 Назначаю прокси сессиям...", "PROCESS")
-            
-            # Запускаем assign_proxies.py
-            import subprocess
-            result = subprocess.run(['python', 'assign_proxies.py'], 
-                                  capture_output=True, text=True, cwd='.')
-            
-            if result.returncode == 0:
-                self.log("✅ Прокси успешно назначены сессиям!", "SUCCESS")
-            else:
-                self.log(f"❌ Ошибка назначения прокси: {result.stderr}", "ERROR")
-                
-        except Exception as e:
-            self.log(f"❌ Ошибка выполнения assign_proxies.py: {e}", "ERROR")
+        self.auto_assign_proxies()
     
     def remove_selected_proxies(self):
         """Удаление выбранных прокси"""
@@ -1113,14 +1164,16 @@ class TelegramWarmerGUI:
             # ВАЖНО: Настраиваем callback для передачи логов в GUI
             warmer.log_callback = self.async_log
             
-            # Также настраиваем callback для SpamBot checker
+            # Также настраиваем callback для SpamBot checker  
             if hasattr(warmer, 'spambot_checker') and warmer.spambot_checker:
                 warmer.spambot_checker.log_callback = self.async_log
             
             # И для Code Monitor
             if hasattr(warmer, 'code_monitor') and warmer.code_monitor:
                 warmer.code_monitor.log_callback = self.async_log
-            
+                
+            # Дополнительное логирование для отладки
+            self.async_log("🔧 Callback'и для логирования настроены", "DEBUG")
             self.async_log("🚀 Начинаем операцию...", "INFO")
             
             loop.run_until_complete(warmer.start_warming(sessions, mode))
@@ -1154,19 +1207,36 @@ class TelegramWarmerGUI:
         timestamp = datetime.now().strftime("%H:%M:%S")
         
         level_colors = {
-            "INFO": "#00ff00",
-            "SUCCESS": "#00ff00", 
-            "WARNING": "#ffff00",
-            "ERROR": "#ff0000",
-            "PROCESS": "#00bfff",
-            "DEBUG": "#888888"
+            "INFO": "#ffffff",      # Белый для обычной информации
+            "SUCCESS": "#00ff00",   # Зеленый для успеха
+            "WARNING": "#ffaa00",   # Оранжевый для предупреждений
+            "ERROR": "#ff4444",     # Красный для ошибок
+            "PROCESS": "#00bfff",   # Синий для процессов
+            "DEBUG": "#888888",     # Серый для отладки
+            "SYSTEM": "#9966ff"     # Фиолетовый для системных сообщений
         }
         
-        color = level_colors.get(level, "#00ff00")
+        color = level_colors.get(level, "#ffffff")
         formatted_message = f"[{timestamp}] {message}\n"
         
+        # Вставляем сообщение с цветом
+        self.log_text.configure(state='normal')
         self.log_text.insert(tk.END, formatted_message)
+        
+        # Применяем цвет к последней строке
+        last_line_start = self.log_text.index("end-2l linestart")
+        last_line_end = self.log_text.index("end-1l lineend")
+        
+        # Создаем тег для цвета, если его нет
+        tag_name = f"color_{level}"
+        if tag_name not in self.log_text.tag_names():
+            self.log_text.tag_configure(tag_name, foreground=color)
+        
+        # Применяем тег
+        self.log_text.tag_add(tag_name, last_line_start, last_line_end)
+        
         self.log_text.see(tk.END)  # Прокручиваем к концу
+        self.log_text.configure(state='disabled')  # Делаем только для чтения
         
     def async_log(self, message, level="INFO"):
         """Логирование из асинхронного кода с обработкой статусов"""
@@ -1193,6 +1263,12 @@ class TelegramWarmerGUI:
             except:
                 pass  # Игнорируем ошибки парсинга
         
+        # Обрабатываем системные сообщения (добавление контактов, синхронизация)
+        if "[SYSTEM]" in message:
+            # Дополнительное отображение системных сообщений с особым цветом
+            if level == "INFO":
+                level = "PROCESS"  # Синий цвет для системных сообщений
+        
     def clear_log(self):
         """Очистка лога"""
         self.log_text.delete(1.0, tk.END)
@@ -1201,7 +1277,9 @@ class TelegramWarmerGUI:
     def update_messages(self):
         """Обновление сообщений из очереди"""
         try:
-            while True:
+            # Обрабатываем до 10 сообщений за раз, чтобы не блокировать GUI
+            processed = 0
+            while processed < 10:
                 message_type, data = self.message_queue.get_nowait()
                 
                 if message_type == "LOG":
@@ -1223,9 +1301,15 @@ class TelegramWarmerGUI:
                     self.set_buttons_state("normal")
                     self.btn_stop.config(state="disabled")
                     self.status_bar.config(text="🟢 Готов к работе")
+                    self.log("🏁 Операция завершена", "SUCCESS")
+                    
+                processed += 1
                     
         except queue.Empty:
             pass
+        except Exception as e:
+            # Логируем ошибки обработки сообщений
+            print(f"Ошибка обновления GUI: {e}")
         
         # Планируем следующую проверку через 100ms
         self.root.after(100, self.update_messages)

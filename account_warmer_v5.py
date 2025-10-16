@@ -409,11 +409,44 @@ class AccountWarmerV5:
         return loaded_accounts
     
     async def add_contacts_method(self, loaded_accounts):
-        for from_phone in loaded_accounts:
+        self.log("SYSTEM", "🔄 Добавление контактов между аккаунтами...", "INFO")
+        
+        # Фильтруем только авторизованные аккаунты
+        authorized_accounts = []
+        for phone in loaded_accounts:
+            if phone in self.active_sessions:
+                try:
+                    # Проверяем авторизацию
+                    client = self.active_sessions[phone]
+                    me = await client.get_me()
+                    if me:
+                        authorized_accounts.append(phone)
+                        self.log(phone, f"✅ Авторизован: {me.first_name or 'Неизвестно'}", "SUCCESS")
+                except Exception as e:
+                    self.log(phone, f"❌ Не авторизован: {str(e)[:50]}...", "ERROR")
+        
+        if len(authorized_accounts) < 2:
+            self.log("SYSTEM", f"⚠️ Недостаточно авторизованных аккаунтов для прогрева: {len(authorized_accounts)}/2", "WARNING")
+            if len(authorized_accounts) == 0:
+                self.log("SYSTEM", "❌ Нет авторизованных аккаунтов! Прогрев невозможен.", "ERROR")
+                return False
+            else:
+                self.log("SYSTEM", "💡 Для прогрева нужно минимум 2 авторизованных аккаунта", "INFO")
+                return False
+        
+        self.log("SYSTEM", f"✅ Найдено {len(authorized_accounts)} авторизованных аккаунтов", "SUCCESS")
+        
+        # Статистика для отчета
+        total_attempts = 0
+        successful_contacts = 0
+        failed_contacts = 0
+        
+        for from_phone in authorized_accounts:
             client = self.active_sessions[from_phone]
             contacts_to_add = []
             
-            for to_phone in loaded_accounts:
+            # Добавляем только другие авторизованные аккаунты
+            for to_phone in authorized_accounts:
                 if from_phone == to_phone:
                     continue
                 
@@ -428,13 +461,85 @@ class AccountWarmerV5:
             try:
                 if contacts_to_add:
                     result = await client(ImportContactsRequest(contacts_to_add))
-                    self.log(from_phone, f"✅ +{len(result.users)} контактов", "SUCCESS")
+                    added_count = len(result.users)
+                    self.log(from_phone, f"✅ +{added_count} контактов из {len(contacts_to_add)} попыток", "SUCCESS")
                     
-                    for to_phone in loaded_accounts:
-                        if from_phone != to_phone:
-                            self.account_info[to_phone]["resolved"] = True
+                    # Ждем синхронизации
+                    await asyncio.sleep(2)
+                    
+                    # Используем результат ImportContacts для получения UserID
+                    resolved_count = 0
+                    if result.users:
+                        for user in result.users:
+                            # Находим соответствующий номер телефона
+                            user_phone = getattr(user, 'phone', None)
+                            if user_phone:
+                                # Убираем "+" и ищем в authorized_accounts
+                                clean_phone = user_phone.lstrip('+')
+                                if clean_phone in authorized_accounts and clean_phone != from_phone:
+                                    total_attempts += 1
+                                    try:
+                                        # Сохраняем resolved entity
+                                        self.account_info[clean_phone]["id"] = user.id
+                                        self.account_info[clean_phone]["resolved"] = True
+                                        self.account_info[clean_phone]["username"] = getattr(user, 'username', None)
+                                        self.account_info[clean_phone]["first_name"] = getattr(user, 'first_name', 'Неизвестно')
+                                        
+                                        resolved_count += 1
+                                        successful_contacts += 1
+                                        
+                                        self.log(from_phone, f"✓ Разрешен контакт: {clean_phone} -> {user.first_name} (ID: {user.id})", "INFO")
+                                        
+                                    except Exception as e:
+                                        failed_contacts += 1
+                                        self.log(from_phone, f"⚠️ Ошибка сохранения данных {clean_phone}: {e}", "WARNING")
+                    
+                    # Если не удалось через ImportContacts, пробуем альтернативный способ
+                    if resolved_count == 0:
+                        for to_phone in authorized_accounts:
+                            if from_phone != to_phone:
+                                total_attempts += 1
+                                try:
+                                    # Пробуем получить entity напрямую через UserID из другого аккаунта
+                                    target_client = self.active_sessions.get(to_phone)
+                                    if target_client:
+                                        target_me = await target_client.get_me()
+                                        if target_me:
+                                            self.account_info[to_phone]["id"] = target_me.id
+                                            self.account_info[to_phone]["resolved"] = True
+                                            self.account_info[to_phone]["username"] = getattr(target_me, 'username', None)
+                                            self.account_info[to_phone]["first_name"] = getattr(target_me, 'first_name', 'Неизвестно')
+                                            
+                                            resolved_count += 1
+                                            successful_contacts += 1
+                                            
+                                            self.log(from_phone, f"✓ Альтернативное разрешение: {to_phone} -> {target_me.first_name} (ID: {target_me.id})", "INFO")
+                                        
+                                except Exception as e:
+                                    failed_contacts += 1
+                                    if "Cannot find any entity" not in str(e):
+                                        self.log(from_phone, f"⚠️ Ошибка альтернативного разрешения {to_phone}: {e}", "WARNING")
+                    
+                    if resolved_count > 0:
+                        self.log(from_phone, f"✅ Разрешено {resolved_count} из {len(contacts_to_add)} контактов", "SUCCESS")
+                    else:
+                        self.log(from_phone, f"⚠️ Не удалось разрешить ни одного контакта", "WARNING")
+                        
             except Exception as e:
-                self.log(from_phone, f"⚠️ Ошибка контактов: {e}", "WARNING")
+                self.log(from_phone, f"⚠️ Ошибка добавления контактов: {e}", "WARNING")
+        
+        # Финальная статистика
+        success_rate = (successful_contacts / max(total_attempts, 1)) * 100
+        self.log("SYSTEM", f"📊 Итого: {successful_contacts}/{total_attempts} контактов разрешено ({success_rate:.1f}%)", "INFO")
+        
+        if successful_contacts == 0:
+            self.log("SYSTEM", "❌ Критическая ошибка: ни одного контакта не разрешено!", "ERROR")
+            self.log("SYSTEM", "💡 Возможные причины: номера не зарегистрированы в Telegram", "WARNING")
+            return False
+        
+        # Дополнительная пауза для полной синхронизации
+        self.log("SYSTEM", "⏳ Финальная синхронизация...", "INFO")
+        await asyncio.sleep(5)
         
         return True
     
@@ -481,11 +586,46 @@ class AccountWarmerV5:
             if not self.account_info[to_phone].get("resolved", False):
                 return False
             
-            target_id = self.account_info[to_phone]["id"]
-            target_name = self.account_info[to_phone]["name"]
+            # Получаем сохраненные данные
+            target_name = self.account_info[to_phone].get("name", "Неизвестно")
+            target_username = self.account_info[to_phone].get("username")
+            target_id = self.account_info[to_phone].get("id")
+            
+            target_entity = None
+            
+            # Способ 1: Поиск по username (если есть)
+            if target_username:
+                try:
+                    target_entity = await client.get_entity(target_username)
+                    self.log(from_phone, f"🎯 Найден по username @{target_username}", "DEBUG")
+                except Exception as e:
+                    self.log(from_phone, f"⚠️ Не найден по username: {e}", "DEBUG")
+            
+            # Способ 2: Поиск по номеру телефона
+            if not target_entity:
+                try:
+                    target_entity = await client.get_entity(f"+{to_phone}")
+                    self.log(from_phone, f"🎯 Найден по телефону +{to_phone}", "DEBUG")
+                except Exception as e:
+                    self.log(from_phone, f"⚠️ Не найден по телефону: {e}", "DEBUG")
+            
+            # Способ 3: Поиск по UserID (прямой)
+            if not target_entity and target_id:
+                try:
+                    target_entity = await client.get_entity(target_id)
+                    self.log(from_phone, f"🎯 Найден по ID {target_id}", "DEBUG")
+                except Exception as e:
+                    self.log(from_phone, f"⚠️ Не найден по ID: {e}", "DEBUG")
+            
+            # Если не получилось найти
+            if not target_entity:
+                self.log(from_phone, f"❌ Не удалось найти entity для {target_name} ({to_phone})", "ERROR")
+                return False
+            
             message = self.generate_warming_message()
             
-            await client.send_message(target_id, message)
+            # Отправляем сообщение
+            await client.send_message(target_entity, message)
             
             self.stats[from_phone]["messages_sent"] += 1
             self.stats[from_phone]["last_message"] = datetime.now()
@@ -503,22 +643,28 @@ class AccountWarmerV5:
         
         while self.is_running and phone in self.active_sessions:
             try:
+                # Получаем только успешно разрешенные аккаунты
                 available_targets = [
                     p for p in self.account_info.keys() 
                     if p != phone and self.account_info[p].get("resolved", False)
                 ]
                 
                 if not available_targets:
-                    await asyncio.sleep(300)
+                    self.log(phone, "⚠️ Нет доступных целей для прогрева", "WARNING")
+                    await asyncio.sleep(300)  # Ждем 5 минут и пробуем снова
                     continue
                 
                 target_phone = random.choice(available_targets)
+                target_name = self.account_info[target_phone].get("name", "Неизвестно")
+                target_id = self.account_info[target_phone].get("id", "N/A")
+                self.log(phone, f"🎯 Цель: {target_name} ({target_phone}, ID:{target_id})", "DEBUG")
+                
                 success = await self.send_warming_message(phone, target_phone)
                 
                 if success:
-                    interval = random.randint(5, 15)  # Интервал 5-15 минут
+                    interval = random.randint(5, 15)  # Возвращаем 5-15 минут
                     next_time = datetime.now() + timedelta(minutes=interval)
-                    self.log(phone, f"⏰ Следующее через {interval} мин", "INFO")
+                    self.log(phone, f"⏰ Следующее через {interval} мин ({next_time.strftime('%H:%M')})", "INFO")
                     
                     # Ждем с проверкой статуса
                     for _ in range(interval * 2):
@@ -526,11 +672,13 @@ class AccountWarmerV5:
                             break
                         await asyncio.sleep(30)
                 else:
-                    await asyncio.sleep(300)
+                    # Если не удалось отправить, ждем меньше
+                    self.log(phone, "⚠️ Ошибка отправки, пауза 5 мин", "WARNING")
+                    await asyncio.sleep(300)  # Возвращаем 5 минут
                     
             except Exception as e:
-                self.log(phone, f"💥 {e}", "ERROR")
-                await asyncio.sleep(600)
+                self.log(phone, f"💥 Критическая ошибка: {e}", "ERROR")
+                await asyncio.sleep(600)  # При критических ошибках ждем 10 минут
         
         if phone in self.active_sessions:
             await self.active_sessions[phone].disconnect()
@@ -628,19 +776,60 @@ class AccountWarmerV5:
                 await asyncio.sleep(2)
         
         # Добавляем контакты (для full и warming_only)
-        print("📞 Добавление контактов...")
-        await self.add_contacts_method(loaded_accounts)
+        self.log("SYSTEM", "📞 Добавление контактов...", "INFO")
+        contacts_success = await self.add_contacts_method(loaded_accounts)
+        
+        if not contacts_success:
+            self.log("SYSTEM", "❌ Прогрев невозможен: нет разрешенных контактов", "ERROR")
+            # Отключаем клиентов
+            for phone, client in self.active_sessions.items():
+                try:
+                    await client.disconnect()
+                except:
+                    pass
+            return
+        
+        # Проверяем количество доступных целей для каждого аккаунта
+        total_ready_accounts = 0
+        for phone in loaded_accounts:
+            available_targets = [
+                p for p in self.account_info.keys() 
+                if p != phone and self.account_info[p].get("resolved", False)
+            ]
+            if available_targets:
+                total_ready_accounts += 1
+                self.log(phone, f"🎯 Доступно целей: {len(available_targets)}", "INFO")
+            else:
+                self.log(phone, "❌ Нет доступных целей для прогрева", "WARNING")
+        
+        if total_ready_accounts == 0:
+            self.log("SYSTEM", "❌ Ни у одного аккаунта нет целей для прогрева", "ERROR")
+            return
+        
+        # БЕЗОПАСНОСТЬ: Ограничиваем количество одновременных аккаунтов для тестирования
+        MAX_CONCURRENT = 5  # Для тестов - только 5 аккаунтов
+        if total_ready_accounts > MAX_CONCURRENT:
+            self.log("SYSTEM", f"🧪 ТЕСТОВЫЙ режим: запускаем только {MAX_CONCURRENT} из {total_ready_accounts} аккаунтов", "WARNING")
         
         # Запускаем прогрев
-        print(f"\n🚀 Запуск прогрева для {len(loaded_accounts)} аккаунтов")
-        print("="*50)
+        accounts_to_start = loaded_accounts[:MAX_CONCURRENT] if len(loaded_accounts) > MAX_CONCURRENT else loaded_accounts
+        self.log("SYSTEM", f"🚀 Запуск прогрева для {len(accounts_to_start)}/{len(loaded_accounts)} аккаунтов", "SUCCESS")
         
         tasks = []
+        started_count = 0
         for phone in loaded_accounts:
+            if started_count >= MAX_CONCURRENT:
+                self.log("SYSTEM", f"⚠️ Достигнут лимит {MAX_CONCURRENT} аккаунтов", "WARNING")
+                break
+                
             if self.account_info[phone].get("resolved", False):
                 # Запускаем прогрев
                 task = asyncio.create_task(self.account_warming_loop(phone))
                 tasks.append(task)
+                started_count += 1
+                
+                # Добавляем задержку между запусками для плавности
+                await asyncio.sleep(2)
                 
                 # Запускаем мониторинг кодов
                 client = self.active_sessions[phone]
@@ -648,7 +837,7 @@ class AccountWarmerV5:
                 tasks.append(code_task)
         
         if not tasks:
-            print("❌ Нет аккаунтов готовых к прогреву")
+            self.log("SYSTEM", "❌ Нет аккаунтов готовых к прогреву", "ERROR")
             return
         
         # Запускаем обработку команд
